@@ -51,7 +51,7 @@ Add `docs/templates/redgreen.yml` and `docs/templates/redgreen-report.yml` to `.
 
 These setups were checked against merged bug-fix pull requests in real projects. Use the test tool versions your project already pins.
 
-- pytest: `test-command: pytest --junitxml=junit.xml`, `junit-path: junit.xml`.
+- pytest: `test-command: pytest --junitxml=junit.xml --continue-on-collection-errors`, `junit-path: junit.xml`. Without the flag, one test file that cannot be imported without the change stops pytest, and the other tests cannot be compared.
 - Vitest: `test-command: npx vitest run --reporter=junit --outputFile=junit.xml`, `junit-path: junit.xml`.
 - Jest: install the reporter in a setup step with `npm install --no-save jest-junit` (repeat it in `install-command` if you set one). Then `test-command: JEST_JUNIT_REPORT_TEST_SUITE_ERRORS=true JEST_JUNIT_ADD_FILE_ATTRIBUTE=true JEST_JUNIT_OUTPUT_FILE=junit.xml npx jest --ci --reporters=default --reporters=jest-junit`, `junit-path: junit.xml`. Both options matter: without the first, a test file that cannot load leaves nothing in the XML; without the second, its tests cannot be matched to that file, so a new module plus its tests ends up inconclusive instead of proof. Keep any environment your CI sets for tests, such as `TZ`.
 - node:test (Node 20 or newer): `test-command: node --test --test-reporter=junit --test-reporter-destination=junit.xml`, `junit-path: junit.xml`.

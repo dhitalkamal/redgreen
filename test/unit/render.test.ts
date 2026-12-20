@@ -33,6 +33,12 @@ describe('inlineCode', () => {
     expect(inlineCode('pay\u202Eload\u200B')).toBe('`payload`');
     expect(inlineCode('x'.repeat(300))).toBe('`' + 'x'.repeat(200) + '`');
   });
+
+  // soft hyphen and word joiner are invisible; the line and paragraph separators break lines
+  it('neutralizes soft hyphen, word joiner and unicode line breaks', () => {
+    expect(inlineCode('pay\u00ADlo\u2060ad')).toBe('`payload`');
+    expect(inlineCode('a\u2028b\u2029c\u0085d')).toBe('`a b c d`');
+  });
 });
 
 describe('renderComment', () => {

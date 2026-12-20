@@ -4,6 +4,7 @@ import type { EngineConfig } from './config';
 import { parseRawDiff } from './diff';
 import { ZERO_COUNTS, toCounts, toEntries, type EngineResult } from './entries';
 import { git } from './git';
+import { changedGoTests } from './gotests';
 import { runInstall, runSide, type Log, type Side } from './side';
 import { planSwap, runOps, trackedSnapshot, verifyRestored, type SwapPlan } from './swap';
 import { couldNotStart, decideFallback, decideVerdict, runProblem, type Decision } from './verdict';
@@ -89,7 +90,8 @@ export async function runEngine(cfg: EngineConfig, log: Log = () => {}): Promise
 
   const flaky = new Set([...withSide.flaky, ...withoutSide.flaky]);
   const changedTestFiles = files.filter((f) => f.group === 'test').map((f) => f.path);
-  const cmp = compareRuns(withoutSide.tests, withSide.tests, { changedTestFiles, flaky });
+  const goTests = await changedGoTests(cfg.cwd, base, head, changedTestFiles);
+  const cmp = compareRuns(withoutSide.tests, withSide.tests, { changedTestFiles, flaky, goTests });
   const entries = toEntries(cmp, plan.touched);
   if (entries.proof.some((p) => p.suspect)) flags.push('suspect-support-file');
   return { ...start, ...decideVerdict(problem, cmp), mode: 'junit', ...entries, counts: toCounts(cmp, flaky), flags, ...common };

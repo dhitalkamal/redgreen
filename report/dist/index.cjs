@@ -120214,8 +120214,8 @@ async function setLabel(api, t, label, all) {
 }
 
 // src/report/escape.ts
-var INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
-var CONTROL = /[\u0000-\u001F\u007F]/g;
+var INVISIBLE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g;
+var CONTROL = /[\u0000-\u001F\u007F\u0085\u2028\u2029]/g;
 function inlineCode(text2, max = 200) {
   const clean = text2.replace(INVISIBLE, "").replace(CONTROL, " ").slice(0, max);
   const longest = Math.max(0, ...[...clean.matchAll(/`+/g)].map((m) => m[0].length));
@@ -120364,6 +120364,7 @@ var DEFAULT_TRUST_PATTERNS = [
   "tox.ini",
   "noxfile.py",
   "setup.cfg",
+  ".config/nextest.toml",
   "Makefile",
   "GNUmakefile",
   "makefile",

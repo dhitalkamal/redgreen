@@ -42,7 +42,25 @@ const NEXTEST = `<testsuites><testsuite name="toml_writer::string">
 attempt to add with overflow</failure><system-out>running 1 test</system-out></testcase>
 </testsuite></testsuites>`;
 
+// real pytest 9 output for a test module whose import fails; paths shortened. the
+// attribute only says "collection failure", the ImportError sits on the body's E line
+const PYTEST_COLLECTION = `<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1"><testcase classname="" name="tests.test_x" time="0.000"><error message="collection failure">ImportError while importing test module '/w/tests/test_x.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/lib/python3.14/importlib/__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_x.py:1: in &lt;module&gt;
+    from pkg import missing_fn
+E   ImportError: cannot import name 'missing_fn' from 'pkg' (/w/pkg/__init__.py)</error></testcase></testsuite></testsuites>`;
+
 describe('parseJUnit', () => {
+  it('reads the ImportError line of a pytest collection failure', () => {
+    expect(parseJUnit(PYTEST_COLLECTION, ['/w'])[0]?.message).toBe(
+      "ImportError: cannot import name 'missing_fn' from 'pkg' (pkg/__init__.py)",
+    );
+  });
+
   it('reads the go output from the body when the attribute only says Failed', () => {
     const tests = parseJUnit(GOTESTSUM);
     expect(tests[0]?.message).toBe('FAIL\tgithub.com/spf13/cobra [build failed]');
@@ -80,7 +98,7 @@ describe('parseJUnit', () => {
       ['tests.test_new', 'fail'],
     ]);
     expect(tests[1]?.message).toBe('AssertionError: expected 1');
-    expect(tests[3]?.message).toBe('collection failure');
+    expect(tests[3]?.message).toBe("ImportError: cannot import name 'parse_new'");
   });
 
   it('uses element text when there is no message attribute', () => {

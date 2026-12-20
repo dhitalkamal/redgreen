@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TestCase, TestStatus } from '../../src/check/junit';
 import { compareRuns, moduleKey } from '../../src/check/compare';
+import { SUITE_METHOD } from '../../src/check/gotests';
 import { indexRun, mergeRepeats } from '../../src/check/repeats';
 
 function tc(id: string, status: TestStatus, extra: Partial<TestCase> = {}): TestCase {
@@ -110,6 +111,36 @@ describe('compareRuns', () => {
       const docWith = [goCase('example.com/m/doc', 'TestNew', 'pass'), goCase('example.com/m', 'TestA', 'pass')];
       const { items } = compareRuns(docWithout, docWith, { changedTestFiles: ['doc/man_test.go'] });
       expect(outcomeOf(items, 'example.com/m/doc::TestNew')).toBe('proof');
+    });
+
+    // a package that does not compile fails every test in it; only the pr's own tests prove anything
+    it('counts only the tests the pr added or changed when it can name them', () => {
+      const goTests = new Map([['', new Set(['TestNew'])]]);
+      const sub = goCase('example.com/m', 'TestNew/sub', 'pass');
+      const { items } = compareRuns(without, [...withChange, goCase('example.com/m', 'TestOther', 'pass'), sub], {
+        changedTestFiles: ['complete_test.go'], goTests,
+      });
+      expect(outcomeOf(items, 'example.com/m::TestNew')).toBe('proof');
+      expect(outcomeOf(items, 'example.com/m::TestNew/sub')).toBe('proof');
+      expect(outcomeOf(items, 'example.com/m::TestOther')).toBe('ignored');
+      expect(outcomeOf(items, 'example.com/m::TestBad')).toBe('already-failing');
+    });
+
+    it('keeps every test of the package when the pr changed a test method it cannot name', () => {
+      const goTests = new Map([['', new Set(['TestNew', SUITE_METHOD])]]);
+      const { items } = compareRuns(without, [...withChange, goCase('example.com/m', 'TestSuite/TestX', 'pass')], {
+        changedTestFiles: ['complete_test.go'], goTests,
+      });
+      expect(outcomeOf(items, 'example.com/m::TestSuite/TestX')).toBe('proof');
+    });
+
+    it('keeps every test of the package when the pr names no test there', () => {
+      const goTests = new Map([['doc', new Set(['TestDoc'])]]);
+      const { items } = compareRuns(without, [...withChange, goCase('example.com/m', 'TestOther', 'pass')], {
+        changedTestFiles: ['complete_test.go', 'doc/man_test.go'], goTests,
+      });
+      expect(outcomeOf(items, 'example.com/m::TestNew')).toBe('proof');
+      expect(outcomeOf(items, 'example.com/m::TestOther')).toBe('proof');
     });
 
     it('ignores build failures in packages whose tests the pr did not change', () => {

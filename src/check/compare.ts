@@ -1,3 +1,4 @@
+import { SUITE_METHOD } from './gotests';
 import type { TestCase } from './junit';
 import { CODE_EXT } from './kinds';
 import { indexRun } from './repeats';
@@ -39,15 +40,27 @@ function rootSuite(tests: TestCase[]): string | undefined {
   return names.find((s) => names.every((other) => other === s || other.startsWith(`${s}/`)));
 }
 
+interface BuildError {
+  message?: string;
+  // the pr's own tests in the package; undefined when none could be named, so all count
+  named?: Set<string>;
+}
+
 // go packages are named by import path, so a test file in dir d belongs to the suite
 // ending in /d; a test file at the repo root belongs to the module root
-function buildErrors(without: TestCase[], withChange: TestCase[], changedTestFiles: string[]): Map<string, string | undefined> {
+function buildErrors(
+  without: TestCase[], withChange: TestCase[], changedTestFiles: string[], goTests: Map<string, Set<string>>,
+): Map<string, BuildError> {
   const dirs = changedTestFiles.map((f) => f.replace(/\\/g, '/')).filter((f) => f.endsWith('_test.go')).map(dirOf);
   const root = rootSuite([...without, ...withChange]);
-  const owns = (suite: string) => dirs.some((d) => (d === '' ? suite === root : suite === d || suite.endsWith(`/${d}`)));
-  const errors = new Map<string, string | undefined>();
+  const ownedBy = (suite: string) => dirs.filter((d) => (d === '' ? suite === root : suite === d || suite.endsWith(`/${d}`)));
+  const errors = new Map<string, BuildError>();
   for (const t of without) {
-    if (t.status === 'fail' && t.suite && BUILD_FAILED.test(t.message ?? '') && owns(t.suite)) errors.set(t.suite, t.message);
+    if (t.status !== 'fail' || !t.suite || !BUILD_FAILED.test(t.message ?? '')) continue;
+    const owners = ownedBy(t.suite);
+    if (owners.length === 0) continue;
+    const named = new Set(owners.flatMap((d) => [...(goTests.get(d) ?? [])]));
+    errors.set(t.suite, { message: t.message, named: named.size > 0 && !named.has(SUITE_METHOD) ? named : undefined });
   }
   return errors;
 }
@@ -61,7 +74,7 @@ function pairOutcome(before: TestCase['status'], after: TestCase['status']): Out
 export function compareRuns(
   without: TestCase[],
   withChange: TestCase[],
-  opts: { changedTestFiles: string[]; flaky?: Set<string> },
+  opts: { changedTestFiles: string[]; flaky?: Set<string>; goTests?: Map<string, Set<string>> },
 ): Comparison {
   const before = indexRun(without);
   const after = indexRun(withChange);
@@ -76,9 +89,11 @@ export function compareRuns(
     }
   }
   // matched by exact suite: a parent package failing to build says nothing about sub-packages
-  const suiteErrors = buildErrors(without, withChange, opts.changedTestFiles);
-  const loadErrorFor = (t: TestCase): { message?: string } | undefined => {
-    if (t.suite && suiteErrors.has(t.suite)) return { message: suiteErrors.get(t.suite) };
+  const suiteErrors = buildErrors(without, withChange, opts.changedTestFiles, opts.goTests ?? new Map());
+  const loadErrorFor = (t: TestCase): { message?: string; unrelated?: boolean } | undefined => {
+    const build = t.suite ? suiteErrors.get(t.suite) : undefined;
+    // subtests run as TestX/case, so they follow their parent function
+    if (build) return { message: build.message, unrelated: build.named && !build.named.has(t.name.split('/')[0] ?? '') };
     const keys = [t.classname, t.file].map(moduleKey).filter((k) => k !== '');
     const loadKey = [...loadErrors.keys()].find((lk) => keys.some((k) => covers(k, lk)));
     return loadKey === undefined ? undefined : { message: loadErrors.get(loadKey) };
@@ -96,6 +111,7 @@ export function compareRuns(
     else if (a) {
       const load = loadErrorFor(a);
       if (!load) item.outcome = a.status === 'skip' ? 'ignored' : 'not-comparable';
+      else if (a.status === 'pass' && load.unrelated) item.outcome = 'ignored';
       else if (a.status === 'pass') {
         item.outcome = 'proof';
         item.viaLoadError = true;

@@ -1,6 +1,7 @@
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ResultsSchema, type Results } from '../shared/schema';
+import { inlineCode } from './escape';
 import { readZipEntry, ZipError } from './zip';
 
 export const MAX_ARTIFACT_BYTES = 1024 * 1024;
@@ -29,7 +30,8 @@ export function parseResults(raw: string): Results {
   }
   const parsed = ResultsSchema.safeParse(data);
   if (!parsed.success) {
-    throw new ArtifactError(`results.json failed validation: ${parsed.error.issues[0]?.message ?? 'unknown issue'}`);
+    // zod echoes key names from the artifact, so the message is untrusted text
+    throw new ArtifactError(`results.json failed validation: ${inlineCode(parsed.error.issues[0]?.message ?? 'unknown issue')}`);
   }
   return parsed.data;
 }

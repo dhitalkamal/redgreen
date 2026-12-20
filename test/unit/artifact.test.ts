@@ -45,6 +45,14 @@ describe('parseResults', () => {
     expect(() => parseResults(JSON.stringify({ ...valid, extra: true }))).toThrow(ArtifactError);
     expect(() => parseResults('x'.repeat(1024 * 1024 + 1))).toThrow(/larger than 1 MB/);
   });
+
+  // the validation message lands in a check summary and can echo an attacker's key name
+  it('keeps a hostile key name inside a code span', () => {
+    const hostile = '[click](https://evil.invalid) @someone';
+    expect(() => parseResults(JSON.stringify({ ...valid, [hostile]: 1 }))).toThrow(
+      /^results\.json failed validation: `Unrecognized key: "\[click\]\(https:\/\/evil\.invalid\) @someone"`$/,
+    );
+  });
 });
 
 describe('downloadResults', () => {

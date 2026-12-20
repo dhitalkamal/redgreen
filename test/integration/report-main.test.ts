@@ -52,8 +52,13 @@ vi.mock('@actions/github', () => ({ context: state.context, getOctokit: () => oc
 vi.mock('@actions/artifact', () => ({
   DefaultArtifactClient: class {
     async getArtifact() { return { artifact: { id: 1, size: 100 } }; }
-    async downloadArtifact(_id: number, opts: { path: string }) {
-      if (state.artifact !== undefined) await writeFile(join(opts.path, 'results.json'), state.artifact);
+    async downloadArtifact(_id: number, opts: { path: string; skipDecompress?: boolean }) {
+      if (!opts.skipDecompress) throw new Error('must download the zip without unpacking it');
+      if (state.artifact === undefined) return;
+      // loaded here: a mock factory runs before the file's own imports
+      const { buildZip } = await import('../fixtures/zip');
+      const zip = buildZip([{ name: 'results.json', data: Buffer.from(state.artifact) }]);
+      await writeFile(join(opts.path, 'redgreen-results.zip'), zip);
     }
   },
 }));

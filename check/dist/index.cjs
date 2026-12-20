@@ -100512,6 +100512,88 @@ function classify(changes, opts) {
   return { files, counts };
 }
 
+// src/check/git.ts
+var import_node_child_process = require("node:child_process");
+var GitError = class extends Error {
+  constructor(message, stderr, code) {
+    super(message);
+    this.stderr = stderr;
+    this.code = code;
+  }
+  stderr;
+  code;
+};
+function git(cwd, args, input2) {
+  return new Promise((resolve4, reject) => {
+    const child = (0, import_node_child_process.execFile)(
+      "git",
+      args,
+      { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+      (error63, stdout, stderr) => {
+        if (error63) {
+          const code = typeof error63.code === "number" ? error63.code : null;
+          reject(new GitError(`git ${args[0] ?? ""} failed: ${stderr.trim() || error63.message}`, stderr, code));
+        } else resolve4(stdout);
+      }
+    );
+    if (input2 !== void 0) child.stdin?.end(input2);
+  });
+}
+
+// src/check/gotests.ts
+var HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/;
+var TOP_LEVEL = /^(func|type|var|const|import|package)\b/;
+var TEST_FUNC = /^func\s+((?:Test|Fuzz|Example)[\p{L}\p{N}_]*)\s*\(/u;
+var TEST_METHOD = /^func\s*\([^)]*\)\s*Test/;
+var SUITE_METHOD = "*";
+function changedLines(diff) {
+  const lines = [];
+  for (const line of diff.split("\n")) {
+    const m = HUNK.exec(line);
+    if (!m) continue;
+    const start = Number(m[1]);
+    const count2 = m[2] === void 0 ? 1 : Number(m[2]);
+    if (count2 === 0) {
+      if (start > 0) lines.push(start);
+    } else for (let i = 0; i < count2; i += 1) lines.push(start + i);
+  }
+  return lines;
+}
+function testsAt(source, lines) {
+  const src = source.split(/\r?\n/);
+  const names = [];
+  for (const n of lines) {
+    const text2 = (src[n - 1] ?? "").trim();
+    if (text2 === "" || text2.startsWith("//")) continue;
+    let i = n - 1;
+    while (i >= 0 && !TOP_LEVEL.test(src[i] ?? "")) i -= 1;
+    const decl = src[i] ?? "";
+    const name = TEST_METHOD.test(decl) ? SUITE_METHOD : TEST_FUNC.exec(decl)?.[1];
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+var dirOf = (path4) => {
+  const slash = path4.lastIndexOf("/");
+  return slash < 0 ? "" : path4.slice(0, slash);
+};
+async function changedGoTests(cwd, base, head, testFiles) {
+  const out = /* @__PURE__ */ new Map();
+  for (const file2 of testFiles.filter((f) => f.endsWith("_test.go"))) {
+    const spec = `:(literal)${file2}`;
+    const lines = changedLines(await git(cwd, ["diff", "-U0", "--no-color", "--no-ext-diff", base, head, "--", spec]));
+    if (lines.length === 0) continue;
+    const source = await git(cwd, ["show", `${head}:${file2}`]).catch(() => "");
+    const names = testsAt(source, lines);
+    if (names.length === 0) continue;
+    const dir = dirOf(file2);
+    const set2 = out.get(dir) ?? /* @__PURE__ */ new Set();
+    for (const name of names) set2.add(name);
+    out.set(dir, set2);
+  }
+  return out;
+}
+
 // src/check/kinds.ts
 var CODE_EXT = /\.(py|js|jsx|ts|tsx|mjs|cjs|go|rb|java|kt|cs|rs|php|exs?|swift|scala|c|cc|cpp|h|hpp)$/;
 var MISSING_CODE = [
@@ -100593,7 +100675,7 @@ function moduleKey(value) {
 }
 var covers = (key, loadKey) => key === loadKey || key.startsWith(`${loadKey}.`);
 var BUILD_FAILED = /\[(build|setup) failed\]/;
-var dirOf = (path4) => {
+var dirOf2 = (path4) => {
   const slash = path4.lastIndexOf("/");
   return slash < 0 ? "" : path4.slice(0, slash);
 };
@@ -100601,13 +100683,17 @@ function rootSuite(tests) {
   const names = [...new Set(tests.map((t) => t.suite).filter((s) => !!s))];
   return names.find((s) => names.every((other) => other === s || other.startsWith(`${s}/`)));
 }
-function buildErrors(without, withChange, changedTestFiles) {
-  const dirs = changedTestFiles.map((f) => f.replace(/\\/g, "/")).filter((f) => f.endsWith("_test.go")).map(dirOf);
+function buildErrors(without, withChange, changedTestFiles, goTests) {
+  const dirs = changedTestFiles.map((f) => f.replace(/\\/g, "/")).filter((f) => f.endsWith("_test.go")).map(dirOf2);
   const root = rootSuite([...without, ...withChange]);
-  const owns = (suite) => dirs.some((d) => d === "" ? suite === root : suite === d || suite.endsWith(`/${d}`));
+  const ownedBy = (suite) => dirs.filter((d) => d === "" ? suite === root : suite === d || suite.endsWith(`/${d}`));
   const errors = /* @__PURE__ */ new Map();
   for (const t of without) {
-    if (t.status === "fail" && t.suite && BUILD_FAILED.test(t.message ?? "") && owns(t.suite)) errors.set(t.suite, t.message);
+    if (t.status !== "fail" || !t.suite || !BUILD_FAILED.test(t.message ?? "")) continue;
+    const owners = ownedBy(t.suite);
+    if (owners.length === 0) continue;
+    const named = new Set(owners.flatMap((d) => [...goTests.get(d) ?? []]));
+    errors.set(t.suite, { message: t.message, named: named.size > 0 && !named.has(SUITE_METHOD) ? named : void 0 });
   }
   return errors;
 }
@@ -100628,9 +100714,10 @@ function compareRuns(without, withChange, opts) {
       if (key && changedKeys.has(key)) loadErrors.set(key, t.message);
     }
   }
-  const suiteErrors = buildErrors(without, withChange, opts.changedTestFiles);
+  const suiteErrors = buildErrors(without, withChange, opts.changedTestFiles, opts.goTests ?? /* @__PURE__ */ new Map());
   const loadErrorFor = (t) => {
-    if (t.suite && suiteErrors.has(t.suite)) return { message: suiteErrors.get(t.suite) };
+    const build2 = t.suite ? suiteErrors.get(t.suite) : void 0;
+    if (build2) return { message: build2.message, unrelated: build2.named && !build2.named.has(t.name.split("/")[0] ?? "") };
     const keys = [t.classname, t.file].map(moduleKey).filter((k) => k !== "");
     const loadKey = [...loadErrors.keys()].find((lk) => keys.some((k) => covers(k, lk)));
     return loadKey === void 0 ? void 0 : { message: loadErrors.get(loadKey) };
@@ -100647,6 +100734,7 @@ function compareRuns(without, withChange, opts) {
     else if (a) {
       const load = loadErrorFor(a);
       if (!load) item.outcome = a.status === "skip" ? "ignored" : "not-comparable";
+      else if (a.status === "pass" && load.unrelated) item.outcome = "ignored";
       else if (a.status === "pass") {
         item.outcome = "proof";
         item.viaLoadError = true;
@@ -100739,34 +100827,6 @@ function toCounts(cmp, flaky) {
     flaky: flakyCount,
     skipped: c.ignored - flakyCount
   };
-}
-
-// src/check/git.ts
-var import_node_child_process = require("node:child_process");
-var GitError = class extends Error {
-  constructor(message, stderr, code) {
-    super(message);
-    this.stderr = stderr;
-    this.code = code;
-  }
-  stderr;
-  code;
-};
-function git(cwd, args, input2) {
-  return new Promise((resolve4, reject) => {
-    const child = (0, import_node_child_process.execFile)(
-      "git",
-      args,
-      { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-      (error63, stdout, stderr) => {
-        if (error63) {
-          const code = typeof error63.code === "number" ? error63.code : null;
-          reject(new GitError(`git ${args[0] ?? ""} failed: ${stderr.trim() || error63.message}`, stderr, code));
-        } else resolve4(stdout);
-      }
-    );
-    if (input2 !== void 0) child.stdin?.end(input2);
-  });
 }
 
 // src/check/junit.ts
@@ -101579,6 +101639,10 @@ function messageOf(node2) {
   const body2 = str(typeof n["#text"] === "string" ? n["#text"].trim() : void 0);
   if (!attr || !body2) return attr ?? body2;
   if (body2.startsWith(attr)) return body2;
+  if (attr === "collection failure") {
+    const errors = body2.split(/\r?\n/).filter((line) => /^E\s/.test(line)).map((line) => line.slice(1).trim());
+    return errors.join("\n") || body2;
+  }
   if (/^\w+$/.test(attr)) {
     const kept = body2.split(/\r?\n/).filter((line) => !GO_MARKER.test(line)).join("\n").trim();
     return kept || body2;
@@ -101903,7 +101967,8 @@ async function runEngine(cfg, log3 = () => {
   }
   const flaky = /* @__PURE__ */ new Set([...withSide.flaky, ...withoutSide.flaky]);
   const changedTestFiles = files.filter((f) => f.group === "test").map((f) => f.path);
-  const cmp = compareRuns(withoutSide.tests, withSide.tests, { changedTestFiles, flaky });
+  const goTests = await changedGoTests(cfg.cwd, base, head, changedTestFiles);
+  const cmp = compareRuns(withoutSide.tests, withSide.tests, { changedTestFiles, flaky, goTests });
   const entries = toEntries(cmp, plan.touched);
   if (entries.proof.some((p) => p.suspect)) flags.push("suspect-support-file");
   return { ...start, ...decideVerdict(problem, cmp), mode: "junit", ...entries, counts: toCounts(cmp, flaky), flags, ...common };

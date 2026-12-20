@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ArtifactError, downloadResults, parseResults, type FindBy } from '../../src/report/artifact';
+import { buildZip } from '../fixtures/zip';
 
 const valid = {
   schemaVersion: 1, tool: 'redgreen 0.1.0', pr: 3, headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40),
@@ -25,9 +26,17 @@ afterEach(async () => {
 function client(size: number, write: (d: string) => Promise<void>) {
   return {
     getArtifact: async () => ({ artifact: { id: 1, size } }),
-    downloadArtifact: async (_id: number, opts: { path: string }) => write(opts.path),
+    downloadArtifact: async (_id: number, opts: { path: string; skipDecompress?: boolean }) => {
+      // the real client unpacks the whole zip to disk unless told not to
+      if (!opts.skipDecompress) throw new Error('must download the zip without unpacking it');
+      return write(opts.path);
+    },
   };
 }
+
+// the client saves the zip under its Content-Disposition name
+const zipOf = (entries: Parameters<typeof buildZip>[0]) => (d: string) =>
+  writeFile(join(d, 'redgreen-results.zip'), buildZip(entries));
 
 describe('parseResults', () => {
   it('accepts valid results and rejects bad input', () => {
@@ -40,7 +49,7 @@ describe('parseResults', () => {
 
 describe('downloadResults', () => {
   it('downloads and validates results.json', async () => {
-    const c = client(100, (d) => writeFile(join(d, 'results.json'), JSON.stringify(valid)));
+    const c = client(100, zipOf([{ name: 'results.json', data: Buffer.from(JSON.stringify(valid)) }]));
     expect((await downloadResults(c, 'redgreen-results', findBy, dir)).verdict).toBe('no-proof');
   });
 
@@ -51,9 +60,29 @@ describe('downloadResults', () => {
     await expect(downloadResults(c, 'redgreen-results', findBy, dir)).rejects.toThrow(/larger than 1 MB/);
   });
 
-  it('refuses a missing file or a symlink', async () => {
+  it('refuses a missing download or a symlink', async () => {
     await expect(downloadResults(client(1, async () => {}), 'n', findBy, dir)).rejects.toThrow(/missing/);
-    const c = client(1, (d) => symlink('/etc/hosts', join(d, 'results.json')));
+    const c = client(1, (d) => symlink('/etc/hosts', join(d, 'redgreen-results.zip')));
     await expect(downloadResults(c, 'n', findBy, dir)).rejects.toThrow(/not a regular file/);
+  });
+
+  it('refuses a download with more than one file', async () => {
+    const two = client(1, async (d) => {
+      await zipOf([{ name: 'results.json', data: Buffer.from(JSON.stringify(valid)) }])(d);
+      await writeFile(join(d, 'extra'), 'x');
+    });
+    await expect(downloadResults(two, 'n', findBy, dir)).rejects.toThrow(/more than one file/);
+  });
+
+  it('refuses a zip without results.json or one that unpacks past 1 MB', async () => {
+    const none = client(1, zipOf([{ name: 'other.json', data: Buffer.from('{}') }]));
+    await expect(downloadResults(none, 'n', findBy, dir)).rejects.toThrow(/results.json is missing/);
+    const bomb = client(1, zipOf([{ name: 'results.json', data: Buffer.alloc(20 * 1024 * 1024), declaredSize: 10 }]));
+    await expect(downloadResults(bomb, 'n', findBy, dir)).rejects.toThrow(/larger than 1 MB/);
+  });
+
+  it('refuses a downloaded file larger than 1 MB', async () => {
+    const big = client(1, (d) => writeFile(join(d, 'redgreen-results.zip'), Buffer.alloc(1024 * 1024 + 1)));
+    await expect(downloadResults(big, 'n', findBy, dir)).rejects.toThrow(/larger than 1 MB/);
   });
 });

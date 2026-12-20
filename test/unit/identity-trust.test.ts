@@ -43,6 +43,12 @@ describe('trust', () => {
     expect(untrustedFiles(changed, DEFAULT_TRUST_PATTERNS)).toEqual(['GNUmakefile', 'sub/makefile', 'tests/conftest.py']);
   });
 
+  // nextest reads retries, filters and setup scripts from this file
+  it('finds the nextest config', () => {
+    const changed = ['.config/nextest.toml', 'src/lib.rs', 'crates/a/.config/nextest.toml'];
+    expect(untrustedFiles(changed, DEFAULT_TRUST_PATTERNS)).toEqual(['.config/nextest.toml']);
+  });
+
   it('compares only the scripts section of package.json', () => {
     const pkg = (scripts: object, deps: object = {}) => JSON.stringify({ scripts, dependencies: deps });
     expect(scriptsChanged(pkg({ test: 'vitest' }), pkg({ test: 'vitest' }, { zod: '4' }))).toBe(false);

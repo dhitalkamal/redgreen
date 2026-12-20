@@ -62,6 +62,11 @@ function messageOf(node: unknown): string | undefined {
   const body = str(typeof n['#text'] === 'string' ? n['#text'].trim() : undefined);
   if (!attr || !body) return attr ?? body;
   if (body.startsWith(attr)) return body;
+  // pytest's attribute for a module that fails to import; its "E   " lines hold the real error
+  if (attr === 'collection failure') {
+    const errors = body.split(/\r?\n/).filter((line) => /^E\s/.test(line)).map((line) => line.slice(1).trim());
+    return errors.join('\n') || body;
+  }
   if (/^\w+$/.test(attr)) {
     const kept = body.split(/\r?\n/).filter((line) => !GO_MARKER.test(line)).join('\n').trim();
     return kept || body;

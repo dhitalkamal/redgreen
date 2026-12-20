@@ -120403,6 +120403,17 @@ var ResultsSchema = external_exports.strictObject({
 var import_promises4 = require("node:fs/promises");
 var import_node_path = require("node:path");
 
+// src/report/escape.ts
+var INVISIBLE = /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF\u{E0000}-\u{E007F}]/gu;
+var CONTROL = /[\u0000-\u001F\u007F\u0085\u2028\u2029]/g;
+function inlineCode(text2, max = 200) {
+  const clean = text2.replace(INVISIBLE, "").replace(CONTROL, " ").slice(0, max);
+  const longest = Math.max(0, ...[...clean.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = "`".repeat(longest + 1);
+  const pad = clean.startsWith("`") || clean.endsWith("`") ? " " : "";
+  return `${fence}${pad}${clean}${pad}${fence}`;
+}
+
 // src/report/zip.ts
 var import_node_zlib2 = require("node:zlib");
 var ZipError = class extends Error {
@@ -120503,7 +120514,7 @@ function parseResults(raw) {
   }
   const parsed = ResultsSchema.safeParse(data);
   if (!parsed.success) {
-    throw new ArtifactError(`results.json failed validation: ${parsed.error.issues[0]?.message ?? "unknown issue"}`);
+    throw new ArtifactError(`results.json failed validation: ${inlineCode(parsed.error.issues[0]?.message ?? "unknown issue")}`);
   }
   return parsed.data;
 }
@@ -120588,17 +120599,6 @@ async function setLabel(api, t, label, all) {
   if (!current.some((l) => l.name === label)) {
     await api.rest.issues.addLabels({ owner: t.owner, repo: t.repo, issue_number: t.pr, labels: [label] });
   }
-}
-
-// src/report/escape.ts
-var INVISIBLE = /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF\u{E0000}-\u{E007F}]/gu;
-var CONTROL = /[\u0000-\u001F\u007F\u0085\u2028\u2029]/g;
-function inlineCode(text2, max = 200) {
-  const clean = text2.replace(INVISIBLE, "").replace(CONTROL, " ").slice(0, max);
-  const longest = Math.max(0, ...[...clean.matchAll(/`+/g)].map((m) => m[0].length));
-  const fence = "`".repeat(longest + 1);
-  const pad = clean.startsWith("`") || clean.endsWith("`") ? " " : "";
-  return `${fence}${pad}${clean}${pad}${fence}`;
 }
 
 // src/report/render.ts

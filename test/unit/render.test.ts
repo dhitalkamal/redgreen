@@ -33,6 +33,23 @@ describe('inlineCode', () => {
     expect(inlineCode('pay\u202Eload\u200B')).toBe('`payload`');
     expect(inlineCode('x'.repeat(300))).toBe('`' + 'x'.repeat(200) + '`');
   });
+
+  // soft hyphen and word joiner are invisible; the line and paragraph separators break lines
+  it('neutralizes soft hyphen, word joiner and unicode line breaks', () => {
+    expect(inlineCode('pay\u00ADlo\u2060ad')).toBe('`payload`');
+    expect(inlineCode('a\u2028b\u2029c\u0085d')).toBe('`a b c d`');
+  });
+
+  // grapheme joiner, arabic letter mark, mongolian vowel separator, invisible math
+  // operators, variation selectors and tag characters all render as nothing
+  it('strips other invisible characters, tag characters included', () => {
+    expect(inlineCode('a\u034Fb\u061Cc\u180Ed\u2061e\u2064f\uFE00g\uFE0Fh')).toBe('`abcdefgh`');
+    expect(inlineCode('ok\u{E0001}\u{E0041}\u{E007F}!')).toBe('`ok!`');
+  });
+
+  it('keeps visible astral characters intact', () => {
+    expect(inlineCode('\u{1F600} \u{E0080}')).toBe('`\u{1F600} \u{E0080}`');
+  });
 });
 
 describe('renderComment', () => {

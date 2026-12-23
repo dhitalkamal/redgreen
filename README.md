@@ -19,7 +19,7 @@ A real result on [dhitalkamal/parley#18](https://github.com/dhitalkamal/parley/p
 
 ## Quick start
 
-Add `docs/templates/redgreen.yml` and `docs/templates/redgreen-report.yml` to `.github/workflows/`. In the first file, replace the setup steps and `test-command` with your project's own. Stage 1 uses `dhitalkamal/redgreen@v1.1.0` and stage 2 uses `dhitalkamal/redgreen/report@v1.1.0`.
+Add `docs/templates/redgreen.yml` and `docs/templates/redgreen-report.yml` to `.github/workflows/`. In the first file, replace the setup steps and `test-command` with your project's own. Stage 1 uses `dhitalkamal/redgreen@v1.1.1` and stage 2 uses `dhitalkamal/redgreen/report@v1.1.1`.
 
 ## Verdicts
 
